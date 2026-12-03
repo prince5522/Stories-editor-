@@ -1,9 +1,10 @@
 
 /* =====================================================
    STORIES EDITOR — APP SHELL BEHAVIOUR
-   Version 2.1
+   Version 2.2
    - Theme-aware Android safe area
-   - Android sidebar visual positioning correction
+   - Android sidebar positioning correction
+   - Android sticky topbar positioning correction
    - Shared sidebar navigation
    - Library sidebar update
    - Planner notification routing
@@ -124,7 +125,7 @@
         }
 
         html.native-android-shell .topbar {
-          top: 0;
+          top: max(28px, env(safe-area-inset-top, 28px));
         }
 
         html.native-android-shell .sidebar {
