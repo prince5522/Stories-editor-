@@ -6,7 +6,6 @@ import { Share } from '@capacitor/share';
 (() => {
   'use strict';
 
-  // Native file handling is enabled only in the Android APK.
   if (
     !Capacitor.isNativePlatform() ||
     Capacitor.getPlatform() !== 'android'
@@ -46,10 +45,7 @@ import { Share } from '@capacitor/share';
         resolve(result.slice(comma + 1));
       };
 
-      reader.onerror = () => {
-        reject(new Error('Could not read the PDF file.'));
-      };
-
+      reader.onerror = () => reject(new Error('Could not read the PDF file.'));
       reader.readAsDataURL(file);
     });
   }
@@ -90,7 +86,6 @@ import { Share } from '@capacitor/share';
     };
   }
 
-  // Save a PDF into the device's Documents directory.
   async function savePdf(file) {
     const saved = await writePdf(
       file,
@@ -105,17 +100,11 @@ import { Share } from '@capacitor/share';
     };
   }
 
-  // Share a temporary copy through Android's native share sheet.
   async function sharePdf(data) {
-    const files = Array.isArray(data.files)
-      ? data.files
-      : [];
+    const files = Array.isArray(data.files) ? data.files : [];
 
     if (!files.length || !files.every(isPdfFile)) {
-      if (originalShare) {
-        return originalShare(data);
-      }
-
+      if (originalShare) return originalShare(data);
       throw new Error('Please select a valid PDF file to share.');
     }
 
@@ -127,7 +116,6 @@ import { Share } from '@capacitor/share';
         Directory.Cache,
         'stories-editor-share'
       );
-
       sharedUris.push(saved.uri);
     }
 
@@ -139,7 +127,21 @@ import { Share } from '@capacitor/share';
     });
   }
 
-  // Make the existing PDF interface recognise Android PDF sharing.
+  // New: share a single episode as ordinary text.
+  async function shareText(text, title) {
+    const message = String(text || '').trim();
+
+    if (!message) {
+      throw new Error('There is no episode text to share.');
+    }
+
+    return Share.share({
+      title: String(title || 'Stories Editor episode'),
+      text: message,
+      dialogTitle: 'Share episode'
+    });
+  }
+
   Object.defineProperty(navigator, 'canShare', {
     configurable: true,
     value(data) {
@@ -152,9 +154,7 @@ import { Share } from '@capacitor/share';
         return true;
       }
 
-      return originalCanShare
-        ? originalCanShare(data)
-        : false;
+      return originalCanShare ? originalCanShare(data) : false;
     }
   });
 
@@ -165,10 +165,10 @@ import { Share } from '@capacitor/share';
     }
   });
 
-  // The PDF generator calls this when the user taps Download PDF.
   window.StoriesEditorNative = {
-    savePdf
+    savePdf,
+    shareText
   };
 
-  console.log('[Stories Editor] Native PDF save and sharing are ready.');
+  console.log('[Stories Editor] Native PDF and episode sharing are ready.');
 })();
