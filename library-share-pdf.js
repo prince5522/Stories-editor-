@@ -1,14 +1,14 @@
 
 /* =========================================================
    STORIES EDITOR — SEASON PDF EXPORT
-   Version 2.0
+   Version 2.1 — ANDROID BLANK PDF FIX
 
-   - Exports a selected season as a PDF
+   - Exports selected seasons as PDFs
    - Supports serial and ready-made episodes
-   - Android native save and sharing
+   - Uses normal document flow for Android PDF capture
+   - Supports native Android save and sharing
    - Browser download fallback
-   - Validates PDF output and episode text
-   - Does not modify saved stories or episodes
+   - Preserves all saved stories and episodes
 ========================================================= */
 
 (() => {
@@ -235,14 +235,12 @@
   }
 
   function safeFilename(value) {
-    const name = clean(value)
+    return clean(value)
       .replace(/[\\/:*?"<>|]+/g, '-')
       .replace(/\s+/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 70) || 'Story';
-
-    return name;
   }
 
   function makePdfDocument(storyTitle, seasonNumber, episodes) {
@@ -424,7 +422,7 @@
     const status = document.createElement('p');
     status.dataset.pdfStatus = 'true';
     status.textContent =
-      'Your PDF contains the selected season. Choose Download PDF or Share PDF.';
+      'Your PDF is ready. Choose Download PDF or Share PDF.';
     status.style.cssText =
       'font-size:12px;color:#68736d;line-height:1.5;margin:8px 0 16px';
 
@@ -476,7 +474,6 @@
         return;
       }
 
-      // Browser/PWA fallback.
       const link = document.createElement('a');
 
       link.href = currentPdfUrl;
@@ -628,19 +625,24 @@
         episodes
       );
 
-      // Keep the PDF content inside the WebView viewport.
-      // Do not move it thousands of pixels off-screen:
-      // Android's PDF capture can otherwise return blank pages.
-      documentNode.style.position = 'fixed';
+      /*
+       * ANDROID BLANK PDF FIX:
+       * Use normal document positioning instead of fixed positioning.
+       * This lets html2canvas measure and capture the complete document,
+       * including episodes extending beyond the phone screen.
+       */
+      documentNode.style.position = 'absolute';
       documentNode.style.left = '0';
       documentNode.style.top = '0';
       documentNode.style.zIndex = '2147483000';
       documentNode.style.pointerEvents = 'none';
       documentNode.style.margin = '0';
+      documentNode.style.display = 'block';
+      documentNode.style.visibility = 'visible';
+      documentNode.style.opacity = '1';
 
       document.body.appendChild(documentNode);
 
-      // Allow the browser to lay out the document before capture.
       await new Promise(resolve => requestAnimationFrame(() => {
         requestAnimationFrame(resolve);
       }));
@@ -662,7 +664,12 @@
             backgroundColor: '#ffffff',
             logging: false,
             scrollX: 0,
-            scrollY: 0
+            scrollY: 0,
+            windowWidth: 820,
+            windowHeight: Math.max(
+              documentNode.scrollHeight + 100,
+              window.innerHeight
+            )
           },
           jsPDF: {
             unit: 'mm',
@@ -688,7 +695,6 @@
         );
       }
 
-      // Verify the PDF has a PDF header before offering it.
       const header = await pdfBlob.slice(0, 5).text();
 
       if (header !== '%PDF-') {
