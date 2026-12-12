@@ -1,9 +1,15 @@
 
-/* STORIES EDITOR
-   Share an individual season as a PDF.
-   Download and sharing are separate user actions.
-   Does not modify or delete saved stories or episodes.
-*/
+/* =========================================================
+   STORIES EDITOR — SEASON PDF EXPORT
+   Version 2.0
+
+   - Exports a selected season as a PDF
+   - Supports serial and ready-made episodes
+   - Android native save and sharing
+   - Browser download fallback
+   - Validates PDF output and episode text
+   - Does not modify saved stories or episodes
+========================================================= */
 
 (() => {
   'use strict';
@@ -13,36 +19,6 @@
 
   let currentPdfUrl = null;
   let currentPdfFile = null;
-  let currentFilename = null;
-
-  function loadPdfLibrary() {
-    if (window.html2pdf) return Promise.resolve();
-
-    if (window.__storiesEditorPdfLoading) {
-      return window.__storiesEditorPdfLoading;
-    }
-
-    window.__storiesEditorPdfLoading = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = PDF_LIBRARY_URL;
-      script.async = true;
-
-      script.onload = () => {
-        if (window.html2pdf) resolve();
-        else reject(new Error('PDF library failed to initialise.'));
-      };
-
-      script.onerror = () => {
-        reject(new Error(
-          'Could not load the PDF library. Check your internet connection.'
-        ));
-      };
-
-      document.head.appendChild(script);
-    });
-
-    return window.__storiesEditorPdfLoading;
-  }
 
   function clean(value) {
     return String(value ?? '').trim();
@@ -50,6 +26,7 @@
 
   function normalize(value) {
     return clean(value)
+      .normalize('NFKC')
       .toLocaleLowerCase()
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim();
@@ -71,6 +48,39 @@
     return fallback;
   }
 
+  function loadPdfLibrary() {
+    if (window.html2pdf) return Promise.resolve();
+
+    if (window.__storiesEditorPdfLoading) {
+      return window.__storiesEditorPdfLoading;
+    }
+
+    window.__storiesEditorPdfLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+
+      script.src = PDF_LIBRARY_URL;
+      script.async = true;
+
+      script.onload = () => {
+        if (window.html2pdf) {
+          resolve();
+        } else {
+          reject(new Error('The PDF library failed to initialise.'));
+        }
+      };
+
+      script.onerror = () => {
+        reject(new Error(
+          'Could not load the PDF library. Check your internet connection.'
+        ));
+      };
+
+      document.head.appendChild(script);
+    });
+
+    return window.__storiesEditorPdfLoading;
+  }
+
   function getSeasonNumber(text) {
     const match = clean(text).match(/season\s*(\d+)/i);
     return match ? Number(match[1]) : null;
@@ -84,17 +94,27 @@
     );
 
     const number = Number(value);
-    return Number.isFinite(number) && number > 0 ? number : 1;
+
+    return Number.isFinite(number) && number > 0
+      ? number
+      : 1;
   }
 
   function getEpisodeNumber(episode, fallback) {
     const value = firstValue(
       episode,
-      ['episodeNumber', 'episode_number', 'episodeNo', 'episode'],
+      [
+        'episodeNumber',
+        'episode_number',
+        'episodeNo',
+        'episode',
+        'number'
+      ],
       fallback
     );
 
     const number = Number(value);
+
     return Number.isFinite(number) && number > 0
       ? number
       : fallback;
@@ -114,36 +134,39 @@
           'seasonTitle',
           'story_title',
           'storyName',
-          'story'
+          'story',
+          'title'
         ];
 
     return clean(firstValue(episode, keys, ''));
   }
 
-  function getEpisodeContent(episode, kind) {
-    const keys = kind === 'ready'
-      ? [
-          'episode_text',
-          'episodeText',
-          'content',
-          'text',
-          'body'
-        ]
-      : [
-          'content',
-          'episode_text',
-          'episodeText',
-          'text',
-          'body'
-        ];
-
-    return clean(firstValue(episode, keys, ''));
+  function getEpisodeContent(episode) {
+    return clean(firstValue(
+      episode,
+      [
+        'content',
+        'episode_text',
+        'episodeText',
+        'text',
+        'body',
+        'description'
+      ],
+      ''
+    ));
   }
 
   function getEpisodeTitle(episode, number) {
     return clean(firstValue(
       episode,
-      ['episodeTitle', 'episode_title', 'title', 'name'],
+      [
+        'episodeTitle',
+        'episode_title',
+        'episode_name',
+        'episodeName',
+        'title',
+        'name'
+      ],
       `Episode ${number}`
     ));
   }
@@ -151,7 +174,11 @@
   function getEpisodeSubtitle(episode) {
     return clean(firstValue(
       episode,
-      ['subtitle', 'episodeSubtitle', 'episode_subtitle'],
+      [
+        'subtitle',
+        'episodeSubtitle',
+        'episode_subtitle'
+      ],
       ''
     ));
   }
@@ -161,7 +188,9 @@
       !window.StudioStore ||
       typeof window.StudioStore.get !== 'function'
     ) {
-      throw new Error('App storage is not ready. Refresh the Library.');
+      throw new Error(
+        'App storage is not ready. Please refresh the Library.'
+      );
     }
 
     const storageKey = kind === 'ready'
@@ -179,16 +208,16 @@
     return allEpisodes
       .map((episode, index) => ({ episode, index }))
       .filter(({ episode }) => {
-        if (!episode || typeof episode !== 'object') return false;
+        if (!episode || typeof episode !== 'object') {
+          return false;
+        }
 
-        if (kind !== 'ready' && episode.archived) return false;
-
-        const episodeStory = normalize(
-          getEpisodeStory(episode, kind)
-        );
+        if (kind !== 'ready' && episode.archived) {
+          return false;
+        }
 
         return (
-          episodeStory === wantedStory &&
+          normalize(getEpisodeStory(episode, kind)) === wantedStory &&
           getEpisodeSeason(episode) === seasonNumber
         );
       })
@@ -197,9 +226,8 @@
         number: getEpisodeNumber(episode, order + 1),
         title: getEpisodeTitle(episode, order + 1),
         subtitle: getEpisodeSubtitle(episode),
-        content: getEpisodeContent(episode, kind)
+        content: getEpisodeContent(episode)
       }))
-      .filter(episode => episode.title || episode.content)
       .sort((a, b) =>
         a.number - b.number ||
         a.originalIndex - b.originalIndex
@@ -207,12 +235,14 @@
   }
 
   function safeFilename(value) {
-    return clean(value)
+    const name = clean(value)
       .replace(/[\\/:*?"<>|]+/g, '-')
       .replace(/\s+/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 70) || 'Story';
+
+    return name;
   }
 
   function makePdfDocument(storyTitle, seasonNumber, episodes) {
@@ -221,6 +251,7 @@
     wrapper.style.cssText = [
       'box-sizing:border-box',
       'width:720px',
+      'min-height:200px',
       'padding:42px 48px',
       'background:#ffffff',
       'color:#202124',
@@ -262,7 +293,7 @@
       const section = document.createElement('section');
 
       section.style.cssText =
-        'margin:0 0 28px;break-inside:avoid;page-break-inside:avoid';
+        'margin:0 0 28px;page-break-inside:avoid';
 
       const heading = document.createElement('h2');
 
@@ -286,8 +317,7 @@
 
       const body = document.createElement('div');
 
-      body.textContent =
-        episode.content || '(No episode text was saved.)';
+      body.textContent = episode.content;
 
       body.style.cssText =
         'white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.7;color:#303833';
@@ -323,14 +353,20 @@
     }
 
     currentPdfFile = null;
-    currentFilename = null;
+  }
+
+  function closePdfPanel() {
+    const panel = document.getElementById('seasonPdfActions');
+
+    if (panel) panel.remove();
+
+    removePreviousPdf();
   }
 
   function showPdfActions(pdfBlob, filename, storyTitle, seasonNumber) {
-    removePreviousPdf();
+    closePdfPanel();
 
     currentPdfUrl = URL.createObjectURL(pdfBlob);
-    currentFilename = filename;
 
     currentPdfFile = new File(
       [pdfBlob],
@@ -338,15 +374,8 @@
       { type: 'application/pdf' }
     );
 
-    let panel = document.getElementById('seasonPdfActions');
-
-    if (!panel) {
-      panel = document.createElement('div');
-      panel.id = 'seasonPdfActions';
-      document.body.appendChild(panel);
-    }
-
-    panel.innerHTML = '';
+    const panel = document.createElement('div');
+    panel.id = 'seasonPdfActions';
 
     panel.style.cssText = [
       'position:fixed',
@@ -365,6 +394,8 @@
     card.style.cssText = [
       'width:100%',
       'max-width:420px',
+      'max-height:90vh',
+      'overflow:auto',
       'background:#ffffff',
       'color:#202124',
       'border-radius:16px',
@@ -380,45 +411,84 @@
       'margin:0 0 8px;font-size:21px;color:#176b47';
 
     const description = document.createElement('p');
-
     description.textContent =
       `${storyTitle} — Season ${seasonNumber}`;
-
     description.style.cssText =
       'margin:0 0 8px;font-size:14px;font-weight:700';
 
     const filenameText = document.createElement('p');
-
     filenameText.textContent = filename;
     filenameText.style.cssText =
       'margin:0 0 20px;font-size:12px;color:#68736d;overflow-wrap:anywhere';
 
-    const download = document.createElement('a');
+    const status = document.createElement('p');
+    status.dataset.pdfStatus = 'true';
+    status.textContent =
+      'Your PDF contains the selected season. Choose Download PDF or Share PDF.';
+    status.style.cssText =
+      'font-size:12px;color:#68736d;line-height:1.5;margin:8px 0 16px';
 
-    download.href = currentPdfUrl;
-    download.download = filename;
+    const download = document.createElement('button');
+
+    download.type = 'button';
     download.textContent = 'Download PDF';
 
     download.style.cssText = [
       'display:block',
+      'width:100%',
       'padding:14px',
       'margin-bottom:12px',
+      'border:0',
       'border-radius:9px',
       'background:#176b47',
       'color:#ffffff',
       'text-align:center',
-      'text-decoration:none',
       'font-weight:700',
       'font-size:15px'
     ].join(';');
 
-    download.addEventListener('click', () => {
-      const status = card.querySelector('[data-pdf-status]');
+    download.addEventListener('click', async () => {
+      if (!currentPdfFile) return;
 
-      if (status) {
-        status.textContent =
-          'Download requested. Check your Downloads folder to confirm the file was saved.';
+      const nativeSave = window.StoriesEditorNative?.savePdf;
+
+      if (typeof nativeSave === 'function') {
+        download.disabled = true;
+        download.textContent = 'Saving PDF...';
+
+        try {
+          const saved = await nativeSave(currentPdfFile);
+
+          status.textContent =
+            `PDF saved successfully: ${saved.location}. Open your Files app and look in Documents → Stories Editor.`;
+
+          download.textContent = 'PDF Saved';
+        } catch (error) {
+          console.error('[Stories Editor] Native PDF save failed:', error);
+
+          status.textContent =
+            error.message || 'Could not save the PDF. Please try sharing it.';
+
+          download.disabled = false;
+          download.textContent = 'Try Download Again';
+        }
+
+        return;
       }
+
+      // Browser/PWA fallback.
+      const link = document.createElement('a');
+
+      link.href = currentPdfUrl;
+      link.download = filename;
+      link.style.display = 'none';
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      status.textContent =
+        'Download requested. Check your Downloads folder.';
     });
 
     const share = document.createElement('button');
@@ -454,26 +524,17 @@
             text: `${storyTitle}, Season ${seasonNumber}`
           });
         } else {
-          alert(
-            'Direct file sharing is not supported here. Please use Download PDF instead.'
-          );
+          status.textContent =
+            'File sharing is not supported here. Please use Download PDF.';
         }
       } catch (error) {
         if (error.name !== 'AbortError') {
-          alert('Sharing failed. Please try downloading the PDF.');
-          console.error(error);
+          console.error('[Stories Editor] PDF sharing failed:', error);
+          status.textContent =
+            error.message || 'Sharing failed. Please try again.';
         }
       }
     });
-
-    const status = document.createElement('p');
-
-    status.dataset.pdfStatus = 'true';
-    status.textContent =
-      'Tap Download PDF and then check your Downloads folder.';
-
-    status.style.cssText =
-      'font-size:12px;color:#68736d;line-height:1.5;margin:8px 0 16px';
 
     const close = document.createElement('button');
 
@@ -492,10 +553,7 @@
       'font-size:14px'
     ].join(';');
 
-    close.addEventListener('click', () => {
-      panel.remove();
-      removePreviousPdf();
-    });
+    close.addEventListener('click', closePdfPanel);
 
     card.append(
       heading,
@@ -508,6 +566,7 @@
     );
 
     panel.appendChild(card);
+    document.body.appendChild(panel);
   }
 
   async function shareSeason(button) {
@@ -535,8 +594,7 @@
       await loadPdfLibrary();
 
       if (
-        window.StudioStore &&
-        window.StudioStore.ready &&
+        window.StudioStore?.ready &&
         typeof window.StudioStore.ready.then === 'function'
       ) {
         await window.StudioStore.ready;
@@ -554,17 +612,38 @@
         );
       }
 
+      const episodesWithText = episodes.filter(episode =>
+        clean(episode.content).length > 0
+      );
+
+      if (!episodesWithText.length) {
+        throw new Error(
+          'No readable episode text was found in this season. The PDF was not created.'
+        );
+      }
+
       documentNode = makePdfDocument(
         storyTitle,
         seasonNumber,
         episodes
       );
 
+      // Keep the PDF content inside the WebView viewport.
+      // Do not move it thousands of pixels off-screen:
+      // Android's PDF capture can otherwise return blank pages.
       documentNode.style.position = 'fixed';
-      documentNode.style.left = '-10000px';
+      documentNode.style.left = '0';
       documentNode.style.top = '0';
+      documentNode.style.zIndex = '2147483000';
+      documentNode.style.pointerEvents = 'none';
+      documentNode.style.margin = '0';
 
       document.body.appendChild(documentNode);
+
+      // Allow the browser to lay out the document before capture.
+      await new Promise(resolve => requestAnimationFrame(() => {
+        requestAnimationFrame(resolve);
+      }));
 
       const filename =
         `${safeFilename(storyTitle)}-Season-${seasonNumber}.pdf`;
@@ -581,7 +660,9 @@
             scale: 1.7,
             useCORS: true,
             backgroundColor: '#ffffff',
-            logging: false
+            logging: false,
+            scrollX: 0,
+            scrollY: 0
           },
           jsPDF: {
             unit: 'mm',
@@ -597,8 +678,23 @@
         .from(documentNode)
         .outputPdf('blob');
 
-      if (!pdfBlob || pdfBlob.size === 0) {
-        throw new Error('The generated PDF is empty. Please try again.');
+      if (
+        !pdfBlob ||
+        pdfBlob.size < 100 ||
+        pdfBlob.type !== 'application/pdf'
+      ) {
+        throw new Error(
+          'The PDF could not be generated correctly. Please try again.'
+        );
+      }
+
+      // Verify the PDF has a PDF header before offering it.
+      const header = await pdfBlob.slice(0, 5).text();
+
+      if (header !== '%PDF-') {
+        throw new Error(
+          'The generated file is not a valid PDF. Please try again.'
+        );
       }
 
       showPdfActions(
@@ -615,18 +711,18 @@
       );
 
       alert(
-        error && error.message
-          ? error.message
-          : 'Could not create the PDF. Please try again.'
+        error?.message ||
+        'Could not create the PDF. Please try again.'
       );
 
     } finally {
-      if (documentNode && documentNode.parentNode) {
+      if (documentNode?.parentNode) {
         documentNode.remove();
       }
 
       button.disabled = false;
-      button.textContent = originalLabel || '↗ Share Season PDF';
+      button.textContent =
+        originalLabel || '↗ Share Season PDF';
     }
   }
 
@@ -640,6 +736,7 @@
       if (!summary) return;
 
       const seasonNumber = getSeasonNumber(summary.textContent);
+
       if (!seasonNumber) return;
 
       const alreadyAdded = Array.from(seasonNode.children)
@@ -702,7 +799,10 @@
       document.getElementById('readyFolders');
 
     function bindContainer(container, kind) {
-      if (!container || container.dataset.seasonPdfBound === 'true') {
+      if (
+        !container ||
+        container.dataset.seasonPdfBound === 'true'
+      ) {
         return;
       }
 
@@ -762,5 +862,4 @@
   } else {
     start();
   }
-
 })();
