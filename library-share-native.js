@@ -1,3 +1,4 @@
+
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -5,7 +6,7 @@ import { Share } from '@capacitor/share';
 (() => {
   'use strict';
 
-  // Native sharing is only enabled inside the Android/iOS app.
+  // Native file handling is enabled only in the Android APK.
   if (
     !Capacitor.isNativePlatform() ||
     Capacitor.getPlatform() !== 'android'
@@ -23,6 +24,7 @@ import { Share } from '@capacitor/share';
 
   function isPdfFile(file) {
     return (
+      typeof File !== 'undefined' &&
       file instanceof File &&
       file.type === 'application/pdf'
     );
@@ -36,7 +38,7 @@ import { Share } from '@capacitor/share';
         const result = String(reader.result || '');
         const comma = result.indexOf(',');
 
-        if (comma === -1) {
+        if (comma < 0) {
           reject(new Error('Could not read the PDF file.'));
           return;
         }
@@ -53,12 +55,57 @@ import { Share } from '@capacitor/share';
   }
 
   function safeFilename(name) {
-    return String(name || 'Stories-Editor-Season.pdf')
+    let filename = String(name || 'Stories-Editor-Season.pdf')
       .replace(/[\\/:*?"<>|]+/g, '-')
       .replace(/\s+/g, '-')
-      .replace(/-+/g, '-');
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    if (!filename.toLowerCase().endsWith('.pdf')) {
+      filename += '.pdf';
+    }
+
+    return filename || 'Stories-Editor-Season.pdf';
   }
 
+  async function writePdf(file, directory, folder) {
+    if (!isPdfFile(file) || file.size < 100) {
+      throw new Error('The PDF is empty or invalid. Please generate it again.');
+    }
+
+    const base64 = await readFileAsBase64(file);
+    const filename = safeFilename(file.name);
+
+    const saved = await Filesystem.writeFile({
+      path: `${folder}/${filename}`,
+      data: base64,
+      directory,
+      recursive: true
+    });
+
+    return {
+      uri: saved.uri,
+      filename,
+      location: `${folder}/${filename}`
+    };
+  }
+
+  // Save a PDF into the device's Documents directory.
+  async function savePdf(file) {
+    const saved = await writePdf(
+      file,
+      Directory.Documents,
+      'Stories Editor'
+    );
+
+    return {
+      uri: saved.uri,
+      filename: saved.filename,
+      location: `Documents/${saved.location}`
+    };
+  }
+
+  // Share a temporary copy through Android's native share sheet.
   async function sharePdf(data) {
     const files = Array.isArray(data.files)
       ? data.files
@@ -69,22 +116,17 @@ import { Share } from '@capacitor/share';
         return originalShare(data);
       }
 
-      throw new Error('Please select a PDF file to share.');
+      throw new Error('Please select a valid PDF file to share.');
     }
 
     const sharedUris = [];
 
     for (const file of files) {
-      const base64 = await readFileAsBase64(file);
-
-      const filename = safeFilename(file.name);
-
-      const saved = await Filesystem.writeFile({
-        path: `stories-editor/${filename}`,
-        data: base64,
-        directory: Directory.Cache,
-        recursive: true
-      });
+      const saved = await writePdf(
+        file,
+        Directory.Cache,
+        'stories-editor-share'
+      );
 
       sharedUris.push(saved.uri);
     }
@@ -97,7 +139,7 @@ import { Share } from '@capacitor/share';
     });
   }
 
-  // Tell the existing PDF-sharing code that Android can share PDFs.
+  // Make the existing PDF interface recognise Android PDF sharing.
   Object.defineProperty(navigator, 'canShare', {
     configurable: true,
     value(data) {
@@ -116,7 +158,6 @@ import { Share } from '@capacitor/share';
     }
   });
 
-  // Send the generated PDF to Android's native sharing menu.
   Object.defineProperty(navigator, 'share', {
     configurable: true,
     value(data) {
@@ -124,5 +165,10 @@ import { Share } from '@capacitor/share';
     }
   });
 
-  console.log('[Stories Editor] Native PDF sharing is ready.');
+  // The PDF generator calls this when the user taps Download PDF.
+  window.StoriesEditorNative = {
+    savePdf
+  };
+
+  console.log('[Stories Editor] Native PDF save and sharing are ready.');
 })();
